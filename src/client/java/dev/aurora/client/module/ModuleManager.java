@@ -26,11 +26,14 @@ import dev.aurora.client.hud.WatermarkHud;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Реестр всех модулей клиента.
  */
 public class ModuleManager {
+    private static final Logger LOG = LoggerFactory.getLogger("Aurora/ModuleManager");
     private static final List<Module> MODULES = new ArrayList<>();
 
     public static void init() {
@@ -110,15 +113,20 @@ public class ModuleManager {
         return null;
     }
 
-    /** Тик всех включённых модулей. */
+    /** Тик всех включённых модулей + доводка отложенного отката выключенных. */
     public static void tick() {
         for (Module m : MODULES) {
             if (m.isEnabled()) {
                 try {
                     m.onTick();
-                } catch (Exception e) {
-                    e.printStackTrace();
+                } catch (Throwable t) {
+                    // один модуль не должен ронять тик остальных
+                    LOG.error("Aurora: сбой в тике модуля «{}»", m.name, t);
                 }
+            } else {
+                // у выключенного модуля могла остаться незавершённая очистка
+                // (сбой onDisable) — довернём её (no-op без флага)
+                m.tickRollback();
             }
         }
     }

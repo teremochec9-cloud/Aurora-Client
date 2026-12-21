@@ -1,14 +1,8 @@
 package dev.aurora.client.theme;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import dev.aurora.client.util.ColorUtil;
 import dev.aurora.client.util.FrameClock;
-import net.fabricmc.loader.api.FabricLoader;
-
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 /**
  * Тема оформления клиента: цвета, прозрачность, блюр, анимации.
@@ -16,7 +10,7 @@ import java.nio.file.Path;
  */
 public class Theme {
     public static final String CLIENT_NAME = "Aurora";
-    public static final String CLIENT_VERSION = "1.0.7";
+    public static final String CLIENT_VERSION = "1.0.7.1";
     public static final String MC_VERSION = "1.21.11";
 
     /** Основной акцентный цвет (по умолчанию — фиолетовый, как на референсе). */
@@ -139,19 +133,30 @@ public class Theme {
             }
             rainbow = o.has("rainbow") && o.get("rainbow").getAsBoolean();
             if (o.has("backgroundAlpha")) {
-                backgroundAlpha = o.get("backgroundAlpha").getAsFloat();
+                // битые значения (отрицательные, NaN) не должны ломать рендер
+                backgroundAlpha = clampFraction(o.get("backgroundAlpha").getAsFloat());
             }
             if (o.has("blurStrength")) {
-                blurStrength = o.get("blurStrength").getAsInt();
+                blurStrength = (int) clampRange(o.get("blurStrength").getAsInt(), 0, 10);
             }
             blur = !o.has("blur") || o.get("blur").getAsBoolean();
             animations = !o.has("animations") || o.get("animations").getAsBoolean();
             customFont = !o.has("customFont") || o.get("customFont").getAsBoolean();
             if (o.has("menuKey")) {
-                menuKey = o.get("menuKey").getAsInt();
+                menuKey = (int) clampRange(o.get("menuKey").getAsInt(), 0, 348);
             }
             hudGrid = !o.has("hudGrid") || o.get("hudGrid").getAsBoolean();
         } catch (Exception ignored) {
         }
+    }
+
+    /** 0..1 без NaN/Infinity. */
+    private static float clampFraction(float v) {
+        return Float.isFinite(v) ? Math.max(0f, Math.min(1f, v)) : 0f;
+    }
+
+    /** Диапазон int с защитой от мусора из конфига. */
+    private static long clampRange(long v, long min, long max) {
+        return Math.max(min, Math.min(max, v));
     }
 }

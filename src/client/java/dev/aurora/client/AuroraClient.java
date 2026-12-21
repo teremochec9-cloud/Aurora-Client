@@ -239,7 +239,7 @@ public class AuroraClient implements ClientModInitializer {
                             img.writeToFile(p);
                             LOG.info("AURORA_SHOT #{} экран={} -> {}", idx, screenName, p);
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            LOG.error("Aurora: смоук-скриншот {} не сохранён", idx, e);
                         } finally {
                             img.close();
                         }
@@ -398,7 +398,7 @@ public class AuroraClient implements ClientModInitializer {
             try {
                 esp.renderTargets(g, t, THEME, mc);
             } catch (Exception e) {
-                e.printStackTrace();
+                LOG.error("Aurora: сбой отрисовки Target ESP", e);
             }
         }
         for (Module m : ModuleManager.all()) {
@@ -406,7 +406,7 @@ public class AuroraClient implements ClientModInitializer {
                 try {
                     hud.render(g, t, THEME, mc);
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    LOG.error("Aurora: сбой отрисовки HUD-элемента «{}»", m.name, e);
                 }
             }
         }

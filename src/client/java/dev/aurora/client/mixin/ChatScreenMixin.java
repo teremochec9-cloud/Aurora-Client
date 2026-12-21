@@ -28,9 +28,17 @@ public abstract class ChatScreenMixin {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
+        // gui ещё не создан, если экран чудом открыт до входа в игру —
+        // не падаем, просто без Ctrl+C-копирования
+        if (mc == null || mc.gui == null) {
+            return;
+        }
         ChatComponent chatHud = mc.gui.getChat();
+        if (chatHud == null) {
+            return;
+        }
         var messages = ((ChatComponentAccessor) chatHud).aurora$getAllMessages();
-        if (messages.isEmpty()) {
+        if (messages == null || messages.isEmpty()) {
             return;
         }
         String text = messages.get(messages.size() - 1).content().getString();
