@@ -30,6 +30,18 @@ public abstract class HudModule extends Module {
             "Насколько плотной делать подложку");
     public final BooleanSetting background = new BooleanSetting("Фон", true, "Стеклянная подложка");
 
+    /** Горизонтальный отступ текста внутри элемента (в долях элемента).
+     *  Капсула рисуется с полями ±3px от границ элемента, поэтому
+     *  визуальный отступ текста от края капсулы = PAD + 3 = 8px —
+     *  одинаковый слева и справа (стиль Wexside/Delta). */
+    protected static final int PAD = 5;
+
+    /** Ширина капсульного элемента по ФАКТИЧЕСКОМУ тексту + ровные отступы.
+     *  Та же строка, что рисуется: ширина подложки следует за текстом. */
+    protected static int capsuleW(String text, Theme theme) {
+        return RenderUtil.width(Minecraft.getInstance().font, text, theme) + PAD * 2;
+    }
+
     protected HudModule(String name, String description, float defX, float defY) {
         super(name, description, Category.HUD);
         this.x = defX;

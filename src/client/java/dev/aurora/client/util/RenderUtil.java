@@ -169,12 +169,16 @@ public final class RenderUtil {
         return 9;
     }
 
-    /** Ширина строки с учётом выбранного шрифта. */
+    /** Ширина строки с учётом выбранного шрифта.
+     *  Меряет тем же шрифтом, которым реально рисует drawText: если
+     *  кастомный шрифт включён, но движок NanoVG недоступен, шрифт
+     *  рисуется ванильный — и мерить надо ванильным, иначе все капсулы
+     *  и кнопки «схлопываются» до нулевой ширины и текст обрезается. */
     public static int width(Font font, String s, Theme theme) {
         if (s == null || s.isEmpty()) {
             return 0;
         }
-        if (theme.customFont) {
+        if (theme.customFont && GfxEngine.isAvailable()) {
             return Math.round(GfxEngine.textWidth(s));
         }
         return font.width(s);
@@ -185,7 +189,7 @@ public final class RenderUtil {
         if (s == null || s.isEmpty()) {
             return 0;
         }
-        if (theme.customFont) {
+        if (theme.customFont && GfxEngine.isAvailable()) {
             return Math.round(GfxEngine.textWidth(s, GfxEngine.TEXT_SIZE, true));
         }
         return font.width(s);
