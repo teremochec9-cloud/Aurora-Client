@@ -62,6 +62,7 @@ public class ModuleManager {
         register(new KeystrokesHud());
         register(new DirectionHud());
         register(new ClockHud());
+        register(new dev.aurora.client.hud.ArrayListHud());
         // Чат
         register(new ChatModule());
     }

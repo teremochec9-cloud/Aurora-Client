@@ -86,6 +86,10 @@ public class HudEditorScreen extends Screen {
         this.mouseY = my;
         float dt = frameDelta();
 
+        // драг обновляем ДО сетки: снап-направляющие рисуются этим же кадром
+        // по актуальному таргету (раньше отставали на кадр)
+        updateDrag(dt, g.guiWidth(), g.guiHeight());
+
         // красивая сетка редактора (под элементами) + перекрестие курсора
         drawEditorGrid(g);
 
@@ -95,30 +99,6 @@ public class HudEditorScreen extends Screen {
                 continue;
             }
             boolean over = isOver(hud, mx, my);
-            if (dragging == hud) {
-                // таргет драга — пиксель левого края, переводим в долю с учётом
-                // якоря: при привязке справа x хранит правую кромку, прямой
-                // перенос пикселя в долю поехал бы в обратную сторону.
-                // Привязка к сетке: шаг 5 gui-пикселей (как в современных клиентах)
-                int tlPx = Math.round(mx - grabDX);
-                int tlPy = Math.round(my - grabDY);
-                if (theme.hudGrid) {
-                    tlPx = Math.round(tlPx / 5f) * 5;
-                    tlPy = Math.round(tlPy / 5f) * 5;
-                }
-                // запоминаем для снап-направляющих (рисуются на след. кадре —
-                // задержка в один кадр при плавном драге незаметна)
-                snapGuideX = tlPx;
-                snapGuideY = tlPy;
-                float tx = Math.max(0f, Math.min(1f, hud.fractionForTL(tlPx, g.guiWidth())));
-                float ty = Math.max(0f, Math.min(1f, hud.fractionForTL_Y(tlPy, g.guiHeight())));
-                float k = 1f - (float) Math.exp(-16f * dt);
-                hud.x += (tx - hud.x) * k;
-                hud.y += (ty - hud.y) * k;
-                // bbox-кламп: элемент не покидает экран ни на один кадр
-                // (при любом якоре и масштабе)
-                hud.clampToScreen(g.guiWidth(), g.guiHeight());
-            }
             // плавное изменение масштаба колесом
             Float target = scaleTargets.get(hud);
             if (target != null) {
@@ -140,6 +120,46 @@ public class HudEditorScreen extends Screen {
         g.nextStratum();
 
         drawBottomBarTexts(g);
+    }
+
+    /**
+     * Обновление позиции перетаскиваемого элемента.
+     *
+     * <p>Прилипание к сетке: с включённой сеткой элемент встаёт на линию
+     * РОВНО — раньше экспоненциальное сглаживание не давало долететь
+     * до последнего пикселя, и элемент «висел» рядом с линией сетки,
+     * не прилипая к направляющей. Без сетки — плавный догон курсора.</p>
+     */
+    private void updateDrag(float dt, int guiW, int guiH) {
+        if (dragging == null) {
+            return;
+        }
+        // таргет драга — пиксель левого края, переводим в долю с учётом
+        // якоря: при привязке справа x хранит правую кромку, прямой
+        // перенос пикселя в долю поехал бы в обратную сторону.
+        int tlPx = Math.round(mouseX - grabDX);
+        int tlPy = Math.round(mouseY - grabDY);
+        // привязка к сетке: шаг 5 gui-пикселей (как в современных клиентах)
+        if (theme.hudGrid) {
+            tlPx = Math.round(tlPx / 5f) * 5;
+            tlPy = Math.round(tlPy / 5f) * 5;
+        }
+        snapGuideX = tlPx;
+        snapGuideY = tlPy;
+        float tx = Math.max(0f, Math.min(1f, dragging.fractionForTL(tlPx, guiW)));
+        float ty = Math.max(0f, Math.min(1f, dragging.fractionForTL_Y(tlPy, guiH)));
+        if (theme.hudGrid) {
+            // сетка: встаём на линию точно
+            dragging.x = tx;
+            dragging.y = ty;
+        } else {
+            float k = 1f - (float) Math.exp(-16f * dt);
+            dragging.x += (tx - dragging.x) * k;
+            dragging.y += (ty - dragging.y) * k;
+        }
+        // bbox-кламп: элемент не покидает экран ни на один кадр
+        // (при любом якоре и масштабе)
+        dragging.clampToScreen(guiW, guiH);
     }
 
     /** Дельта времени между кадрами (для анимаций, независимых от FPS). */
@@ -250,84 +270,112 @@ public class HudEditorScreen extends Screen {
     }
 
     /* ------------------------------------------------------------------ */
-    /*  Нижняя панель подсказок: ширина подобрана так, чтобы весь текст   */
-    /*  помещался целиком — без обрезки троеточием                        */
+    /*  Нижняя панель подсказок. Раскладка считается ОДНИМ методом          */
+    /*  (barLayout) и для форм, и для текста — расхождение формул когда-то  */
+    /*  резало текст кнопки сброса и на узких экранах налезал на подсказку  */
     /* ------------------------------------------------------------------ */
 
     private static final String HINT_FULL = "ЛКМ — перетащить · Колесо — масштаб · ПКМ — фон · G — сетка · ESC — готово";
     private static final String HINT_SHORT = "ЛКМ — тянуть · Колесо — размер · ПКМ — фон · G — сетка · ESC";
     private static final String HINT_MINI = "ЛКМ · Колесо · ПКМ · G · ESC";
+    private static final String RESET_LABEL = "Сбросить позиции";
 
-    private void drawBottomBarShapes(GuiGraphics g) {
-        float at = Animation.smooth(appear.get());
-        String hint = chooseHint();
+    /** Раскладка нижней панели: одни и те же метрики для форм и текста. */
+    private record BarLayout(int barX, int barY, int barW, int barH,
+                             String hintSafe, int hintX,
+                             int rx, int rw, int chipY, int chipH, int textY) {
+    }
+
+    /**
+     * Приоритет заполнения: кнопка сброса (весь текст, никогда не режется)
+     * → заголовок → подсказка (сокращается и в пределе скрывается).
+     * Текст кнопки центрируется по самому чипу, а не по панели, и имеет
+     * по 10px внутреннего отступа с обеих сторон.
+     */
+    private BarLayout barLayout() {
         int barH = 28;
         int pad = 10;
 
+        int rw = RenderUtil.width(font, RESET_LABEL, theme) + 20;
         int titleW = RenderUtil.widthBold(font, "HUD-редактор", theme);
-        int hintW = RenderUtil.width(font, hint, theme);
-        String reset = "Сбросить позиции";
-        int rw = RenderUtil.width(font, reset, theme) + 18;
 
-        int contentW = titleW + 16 + hintW + 14 + rw;
-        int barW = Math.min(this.width - 16, contentW + pad * 2);
+        // подсказка: сначала — самый короткий вариант, влезающий по экрану
+        int screenHintAvail = (this.width - 16) - pad * 2 - titleW - 16 - 14 - rw;
+        String hint = chooseHint(screenHintAvail);
+        int hintW = RenderUtil.width(font, hint, theme);
+
+        int barW = Math.min(this.width - 16, pad * 2 + titleW + 16 + hintW + 14 + rw);
         int barX = (this.width - barW) / 2;
         int barY = this.height - barH - 8;
 
-        int alpha = (int) (255 * at);
-        RenderUtil.softShadow(g, barX, barY, barW, barH, 10, (int) (110 * at));
+        int rx = barX + barW - pad - rw;
+        int chipY = barY + 3;
+        int chipH = barH - 6;
+        // текст центрируем по чипу (раньше — по панели, из-за чего подпись
+        // сидела низковато и упиралась в нижнюю кромку)
+        int textY = chipY + (chipH - RenderUtil.fontHeight(font)) / 2;
+
+        // реальное место под подсказку ВНУТРИ панели: если даже MINI не
+        // влезает — подсказку убираем целиком, кнопка важнее
+        int hintX = barX + pad + titleW + 16;
+        int hintMax = Math.max(0, rx - 10 - hintX);
+        String hintSafe = hintW <= hintMax ? hint : RenderUtil.ellipsize(font, hint, hintMax, theme);
+        if (hintMax < RenderUtil.width(font, HINT_MINI, theme)) {
+            hintSafe = "";
+        }
+        return new BarLayout(barX, barY, barW, barH, hintSafe, hintX, rx, rw, chipY, chipH, textY);
+    }
+
+    private void drawBottomBarShapes(GuiGraphics g) {
+        float at = Animation.smooth(appear.get());
+        BarLayout b = barLayout();
+
+        RenderUtil.softShadow(g, b.barX(), b.barY(), b.barW(), b.barH(), 10, (int) (110 * at));
         // стеклянная нижняя панель
-        GfxEngine.rounded(g, barX, barY, barW, barH, 10,
+        GfxEngine.rounded(g, b.barX(), b.barY(), b.barW(), b.barH(), 10,
                 ColorUtil.alpha(theme.panelColor(), (int) (ColorUtil.alphaI(theme.panelColor()) * at)));
-        GfxEngine.roundedGradient(g, barX, barY, barW, barH, 10,
+        GfxEngine.roundedGradient(g, b.barX(), b.barY(), b.barW(), b.barH(), 10,
                 ColorUtil.rgba(255, 255, 255, (int) (22 * at)), ColorUtil.rgba(255, 255, 255, (int) (3 * at)));
-        GfxEngine.outline(g, barX, barY, barW, barH, 10, ColorUtil.rgba(255, 255, 255, (int) (42 * at)), 1f);
-        GfxEngine.rounded(g, barX + 16, barY + 1, Math.max(4, barW - 32), 1, 0.5f,
+        GfxEngine.outline(g, b.barX(), b.barY(), b.barW(), b.barH(), 10,
+                ColorUtil.rgba(255, 255, 255, (int) (42 * at)), 1f);
+        GfxEngine.rounded(g, b.barX() + 16, b.barY() + 1, Math.max(4, b.barW() - 32), 1, 0.5f,
                 ColorUtil.rgba(255, 255, 255, (int) (56 * at)));
 
-        // кнопка сброса (стекло)
-        int rx = barX + barW - pad - rw;
-        boolean hoverReset = mouseX >= rx && mouseX <= rx + rw && mouseY >= barY && mouseY <= barY + barH;
-        RenderUtil.glassChip(g, rx, barY + 3, rw, barH - 6, 9,
+        // кнопка сброса (стекло): чип по всей высоте панели минус поля
+        boolean hoverReset = isOverResetChip(b);
+        RenderUtil.glassChip(g, b.rx(), b.chipY(), b.rw(), b.chipH(), 9,
                 hoverReset ? ColorUtil.alpha(theme.accentNow(), 130) : ColorUtil.rgba(255, 255, 255, (int) (18 * at)),
                 hoverReset ? ColorUtil.alpha(theme.accentNow(), 200) : ColorUtil.rgba(255, 255, 255, (int) (30 * at)), theme);
-        resetBtn = new int[]{rx, barY, rw, barH};
+        // хитбокс = ровно чип кнопки (раньше был на всю высоту панели)
+        resetBtn = new int[]{b.rx(), b.chipY(), b.rw(), b.chipH()};
     }
 
     private void drawBottomBarTexts(GuiGraphics g) {
         float at = Animation.smooth(appear.get());
-        String hint = chooseHint();
-        int barH = 28;
-        int pad = 10;
+        BarLayout b = barLayout();
 
         int titleW = RenderUtil.widthBold(font, "HUD-редактор", theme);
-        String reset = "Сбросить позиции";
-        int rw = RenderUtil.width(font, reset, theme) + 18;
-        int hintW = RenderUtil.width(font, hint, theme);
-        int barW = Math.min(this.width - 16, titleW + 16 + hintW + 14 + rw + pad * 2);
-        int barX = (this.width - barW) / 2;
-        int barY = this.height - barH - 8;
+        int textY = b.textY();
+        RenderUtil.drawTextBold(g, font, "HUD-редактор", b.barX() + 10, textY, theme.textPrimary(), theme);
+        if (!b.hintSafe().isEmpty()) {
+            RenderUtil.drawText(g, font, b.hintSafe(), b.hintX(), textY,
+                    ColorUtil.alpha(theme.textSecondary(), (int) (255 * at)), theme);
+        }
 
-        int textY = barY + barH / 2 - RenderUtil.fontHeight(font) / 2 + 1;
-        // подсказка гарантированно не заходит на кнопку сброса:
-        // выбираем самый короткий вариант и дополнительно обрезаем
-        int avail = this.width - 16 - 20 - titleW - 16 - 14 - rw;
-        String hintSafe = RenderUtil.ellipsize(font, hint, Math.max(40, avail), theme);
-        RenderUtil.drawTextBold(g, font, "HUD-редактор", barX + pad, textY, theme.textPrimary(), theme);
-        RenderUtil.drawText(g, font, hintSafe, barX + pad + titleW + 16, textY,
-                ColorUtil.alpha(theme.textSecondary(), (int) (255 * at)), theme);
-
-        int rx = barX + barW - pad - rw;
-        boolean hoverReset = mouseX >= rx && mouseX <= rx + rw && mouseY >= barY && mouseY <= barY + barH;
-        RenderUtil.drawText(g, font, reset, rx + 9, textY,
+        boolean hoverReset = isOverResetChip(b);
+        // подпись кнопки: 10px отступ с обеих сторон — зеркально краям чипа
+        RenderUtil.drawText(g, font, RESET_LABEL, b.rx() + 10, textY,
                 hoverReset ? ColorUtil.rgb(255, 255, 255) : theme.textSecondary(), theme);
     }
 
-    /** Подбирает подсказку, которая гарантированно помещается в панель. */
-    private String chooseHint() {
-        int titleW = RenderUtil.widthBold(font, "HUD-редактор", theme);
-        int rw = RenderUtil.width(font, "Сбросить позиции", theme) + 18;
-        int available = this.width - 16 - 20 /* паддинги */ - titleW - 16 - 14 - rw;
+    /** Курсор над чипом кнопки сброса. */
+    private boolean isOverResetChip(BarLayout b) {
+        return mouseX >= b.rx() && mouseX <= b.rx() + b.rw()
+                && mouseY >= b.chipY() && mouseY <= b.chipY() + b.chipH();
+    }
+
+    /** Подбирает подсказку, которая помещается в доступную ширину. */
+    private String chooseHint(int available) {
         if (RenderUtil.width(font, HINT_FULL, theme) <= available) {
             return HINT_FULL;
         }
@@ -367,6 +415,7 @@ public class HudEditorScreen extends Screen {
     private int defaultAnchorX(HudModule hud) {
         if (hud instanceof DirectionHud) return 2;
         if (hud instanceof ClockHud) return 1;
+        if (hud instanceof ArrayListHud) return 2;
         return 0;
     }
 
@@ -384,6 +433,7 @@ public class HudEditorScreen extends Screen {
         if (hud instanceof KeystrokesHud) return 0.006f;
         if (hud instanceof DirectionHud) return 0.955f;
         if (hud instanceof ClockHud) return 0.5f;
+        if (hud instanceof ArrayListHud) return 0.995f;
         return hud.x;
     }
 
@@ -396,6 +446,7 @@ public class HudEditorScreen extends Screen {
         if (hud instanceof KeystrokesHud) return 0.55f;
         if (hud instanceof DirectionHud) return 0.008f;
         if (hud instanceof ClockHud) return 0.005f;
+        if (hud instanceof ArrayListHud) return 0.075f;
         return hud.y;
     }
 
