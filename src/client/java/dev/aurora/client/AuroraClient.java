@@ -142,6 +142,13 @@ public class AuroraClient implements ClientModInitializer {
                 flickerLogged = true;
                 LOG.warn("СМОУК: ванильный TitleScreen стал текущим экраном — возможно мерцание!");
             }
+            // смоук-харнесс: экран доступности первого запуска требует клика —
+            // в безголовом прогоне жать нечем, пропускаем сразу на титул
+            if ((TEST_GUI || TEST_WORLD || TEST_CHAT)
+                    && client.screen instanceof net.minecraft.client.gui.screens.AccessibilityOnboardingScreen) {
+                client.setScreen(new TitleScreen());
+                LOG.info("Смоук: экран доступности пропущен автоматически");
+            }
             // служебный режим смоук-теста: открыть ClickGUI или HUD-редактор
             if (TEST_GUI && client.screen instanceof AuroraTitleScreen) {
                 if (++titleTicks > 200) {
