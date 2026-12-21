@@ -82,10 +82,16 @@ public class TargetEspModule extends Module {
         addSettings(mode, range, style, circleRadius, speed, glow, customColor, color, playersOnly, health);
     }
 
-    /** Состояние одной цели: альфа появления и сглаженное здоровье. */
+    /** Состояние одной цели: альфа появления, сглаженное здоровье и
+     *  сглаженный экранный прямоугольник (анти-дёргание 3D→2D). */
     private static final class Target {
         final Animation alpha = new Animation(0f, 12);
         Animation hp;
+        /** «Хвост» урона: догоняет здоровье медленнее самой полоски. */
+        Animation hpGhost;
+        /** Сглаженный прямоугольник на экране (gui-px). */
+        boolean rectInit;
+        float x0, y0, x1, y1;
     }
 
     private final Map<Integer, Target> states = new HashMap<>();
@@ -93,6 +99,8 @@ public class TargetEspModule extends Module {
     private final List<Entity> targets = new ArrayList<>();
     private static final Comparator<Entity> DIST_ORDER =
             Comparator.comparingDouble(e -> e.position().distanceToSqr(Minecraft.getInstance().player.position()));
+    /** Время прошлого кадра (мс, FrameClock) — для сглаживания bbox. */
+    private long lastFrameMs;
 
     /* Пул векторной математики: ноль аллокаций на цель за кадр. */
     private final Vector3f relV = new Vector3f();
@@ -132,6 +140,11 @@ public class TargetEspModule extends Module {
 
         List<Entity> list = collectTargets(mc, pt);
 
+        // дельта кадра для сглаживания bbox (кадронезависимая экспонента)
+        long nowMs = FrameClock.now();
+        float dtSec = Math.max(0.001f, Math.min(0.1f, (nowMs - lastFrameMs) / 1000.0f));
+        lastFrameMs = nowMs;
+
         // альфа: цели из текущего набора плавно появляются,
         // выпавшие — плавно гаснут, затем удаляются из карты
         java.util.Set<Integer> seen = new java.util.HashSet<>();
@@ -154,7 +167,7 @@ public class TargetEspModule extends Module {
         float tSec = FrameClock.now() / 1000.0f;
         for (Entity e : list) {
             try {
-                drawTarget(g, e, pt, tSec, theme, mc);
+                drawTarget(g, e, pt, tSec, dtSec, theme, mc);
             } catch (Exception ignored) {
                 // проекция у края экрана/за камерой не должна ронять HUD
             }
@@ -228,8 +241,12 @@ public class TargetEspModule extends Module {
         return projX > -80 && projX < guiW + 80 && projY > -80 && projY < guiH + 80;
     }
 
-    /** Проекция AABB цели на экран и отрисовка подсветки. */
-    private void drawTarget(GuiGraphics g, Entity e, float pt, float tSec, Theme theme, Minecraft mc) {
+    /** Проекция AABB цели на экран и отрисовка подсветки.
+     *  Прямоугольник на экране сглаживается по кадрам (экспонента,
+     *  кадронезависимая) — резкие щелчки округления и «дыхание»
+     *  bbox при повороте камеры превращаются в плавное движение. */
+    private void drawTarget(GuiGraphics g, Entity e, float pt, float tSec, float dtSec,
+                            Theme theme, Minecraft mc) {
         // интерполированный bbox: текущий AABB, доезжающий к позиции в кадре
         Vec3 interp = e.getPosition(pt);
         AABB bb = e.getBoundingBox().move(interp.subtract(e.position()));
@@ -270,19 +287,47 @@ public class TargetEspModule extends Module {
             return;
         }
 
-        int pad = 3;
-        int x0 = Math.round(minX) - pad;
-        int y0 = Math.round(minY) - pad;
-        int x1 = Math.round(maxX) + pad;
-        int y1 = Math.round(maxY) + pad;
+        // ===== сглаживание прямоугольника: float без округлений =====
+        float pad = 3;
+        float rawX0 = minX - pad;
+        float rawY0 = minY - pad;
+        float rawX1 = maxX + pad;
+        float rawY1 = maxY + pad;
+        Target st = states.get(e.getId());
+        if (st == null) {
+            return;
+        }
+        if (!st.rectInit) {
+            st.x0 = rawX0;
+            st.y0 = rawY0;
+            st.x1 = rawX1;
+            st.y1 = rawY1;
+            st.rectInit = true;
+        } else {
+            // телепорт/резкая смена положения — без сглаживания
+            float jump = Math.abs(rawX0 - st.x0) + Math.abs(rawY0 - st.y0)
+                    + Math.abs(rawX1 - st.x1) + Math.abs(rawY1 - st.y1);
+            float k = jump > 90f ? 1f : 1f - (float) Math.exp(-18f * dtSec);
+            st.x0 += (rawX0 - st.x0) * k;
+            st.y0 += (rawY0 - st.y0) * k;
+            st.x1 += (rawX1 - st.x1) * k;
+            st.y1 += (rawY1 - st.y1) * k;
+        }
+        float x0 = st.x0;
+        float y0 = st.y0;
+        float x1 = st.x1;
+        float y1 = st.y1;
+
         if (DEBUG && FrameClock.now() - lastBboxLog > 2000) {
             lastBboxLog = FrameClock.now();
             org.slf4j.LoggerFactory.getLogger("Aurora/Test").info(
                     "AURORA_ESP_BBOX: {} corners={} bbox=({},{})-({},{})",
-                    e.getName().getString(), frontCorners, x0, y0, x1, y1);
+                    e.getName().getString(), frontCorners,
+                    String.format("%.1f", x0), String.format("%.1f", y0),
+                    String.format("%.1f", x1), String.format("%.1f", y1));
         }
-        int bw = x1 - x0;
-        int bh = y1 - y0;
+        float bw = x1 - x0;
+        float bh = y1 - y0;
         if (bw < 4 || bh < 6) {
             return;
         }
@@ -301,8 +346,7 @@ public class TargetEspModule extends Module {
             return;
         }
 
-        Target st = states.get(e.getId());
-        float alpha = st != null ? Animation.smooth(Math.max(0f, Math.min(1f, st.alpha.get()))) : 0f;
+        float alpha = Animation.smooth(Math.max(0f, Math.min(1f, st.alpha.get())));
         if (alpha < 0.02f) {
             return;
         }
@@ -312,8 +356,8 @@ public class TargetEspModule extends Module {
 
         switch (style.get()) {
             case "Круг" -> drawCircleStyle(g, e, bb, x0, y0, bw, bh, accent, accent2, A, tSec, gr);
-            case "Уголки" -> drawCorners(g, x0, y0, bw, bh, accent, A);
-            case "Свечение" -> drawGlow(g, x0, y0, bw, bh, accent, accent2, A);
+            case "Уголки" -> drawCorners(g, x0, y0, bw, bh, accent, accent2, A, tSec);
+            case "Свечение" -> drawGlow(g, x0, y0, bw, bh, accent, accent2, A, tSec);
             case "Рамка" -> drawFrame(g, x0, y0, bw, bh, accent, A);
             default -> drawGhostStyle(g, e, bb, x0, y0, bw, bh, accent, accent2, A, tSec, gr);
         }
@@ -330,7 +374,7 @@ public class TargetEspModule extends Module {
     /** Геометрия круга для полоски здоровья (центр, низ круга, радиус). */
     private float healthCx, healthCyBottom, healthR;
 
-    private void drawCircleStyle(GuiGraphics g, Entity e, AABB bb, int x, int y, int w, int h,
+    private void drawCircleStyle(GuiGraphics g, Entity e, AABB bb, float x, float y, float w, float h,
                                  int accent, int accent2, int A, float t, GameRenderer gr) {
         float k = A / 255f;
         int col = customColor.get() ? color.get() : accent;
@@ -392,8 +436,11 @@ public class TargetEspModule extends Module {
                 2.6f, ColorUtil.alpha(col2, (int) (185 * k)));
 
         // ===== кольцо-якорь у ног цели (мировая проекция): крупная
-        // «подставка», а не мелкая клякса =====
-        if (project(gr, e.getX(), bb.minY + 0.03, e.getZ())) {
+        // «подставка», а не мелкая клякса. Центр — из ИНТЕРПОЛИРОВАННОГО
+        // bbox: сырые e.getX()/e.getZ() прыгают тиками (20 Гц) — дёрганье =====
+        float bcx = (float) ((bb.minX + bb.maxX) / 2.0);
+        float bcz = (float) ((bb.minZ + bb.maxZ) / 2.0);
+        if (project(gr, bcx, bb.minY + 0.03, bcz)) {
             float rx = Math.max(w * 0.55f, R * 0.48f);
             float ry = rx * 0.30f;
             GfxEngine.ellipse(g, projX, projY, rx * 1.45f, ry * 1.45f, ColorUtil.alpha(col, (int) (34 * k)), 3f);
@@ -427,11 +474,14 @@ public class TargetEspModule extends Module {
     /*  Стиль «Призрак»: ромбы + кольцо + орбитальные призраки            */
     /* ------------------------------------------------------------------ */
 
-    private void drawGhostStyle(GuiGraphics g, Entity e, AABB bb, int x, int y, int w, int h,
+    private void drawGhostStyle(GuiGraphics g, Entity e, AABB bb, float x, float y, float w, float h,
                                 int accent, int accent2, int A, float t, GameRenderer gr) {
         float k = A / 255f;
-        int cx = x + w / 2;
-        int cy = y + h / 2;
+        float cx = x + w / 2f;
+        float cy = y + h / 2f;
+        // центр цели из интерполированного bbox — призраки не дёргаются тиками
+        float bcx = (float) ((bb.minX + bb.maxX) / 2.0);
+        float bcz = (float) ((bb.minZ + bb.maxZ) / 2.0);
 
         // амбиентная аура вокруг цели
         GfxEngine.glow(g, x - 3, y - 3, w + 6, h + 6, 8, 10f, ColorUtil.alpha(accent, (int) (70 * k)));
@@ -455,14 +505,14 @@ public class TargetEspModule extends Module {
         float bodyH = (float) (bb.maxY - bb.minY);
         float cycle = 0.5f + 0.5f * (float) Math.sin(t * 1.9);
         float worldY = (float) bb.minY + 0.08f * bodyH + cycle * 0.84f * bodyH;
-        if (project(gr, e.getX(), worldY, e.getZ())) {
+        if (project(gr, bcx, worldY, bcz)) {
             float rx = w * 0.46f;
             float ry = rx * 0.30f;
             GfxEngine.ellipse(g, projX, projY, rx * 1.3f, ry * 1.3f, ColorUtil.alpha(accent, (int) (60 * k)), 1f);
             GfxEngine.ellipse(g, projX, projY, rx, ry, ColorUtil.alpha(accent, (int) (225 * k)), 1.8f);
         }
         // светящийся диск под ногами (референс: кольцо у стоп)
-        if (project(gr, e.getX(), bb.minY + 0.03, e.getZ())) {
+        if (project(gr, bcx, bb.minY + 0.03, bcz)) {
             float rx = w * 0.36f;
             float ry = rx * 0.30f;
             GfxEngine.ellipse(g, projX, projY, rx * 1.35f, ry * 1.35f, ColorUtil.alpha(accent, (int) (55 * k)), 2.6f);
@@ -475,8 +525,8 @@ public class TargetEspModule extends Module {
         for (int i = 0; i < 3; i++) {
             float a = t * 1.35f + i * 2.094f;
             float bob = (float) Math.sin(t * 2.4 + i * 1.7) * 0.16f;
-            double wx = e.getX() + Math.cos(a) * rWorld;
-            double wz = e.getZ() + Math.sin(a) * rWorld;
+            double wx = bcx + Math.cos(a) * rWorld;
+            double wz = bcz + Math.sin(a) * rWorld;
             double wy = midY + bob;
             if (!project(gr, wx, wy, wz)) {
                 continue;
@@ -518,63 +568,99 @@ public class TargetEspModule extends Module {
     /* ------------------------------------------------------------------ */
 
     /** Стиль «Рамка»: скруглённый контур с заливкой и мягким свечением. */
-    private void drawFrame(GuiGraphics g, int x, int y, int w, int h, int accent, int A) {
+    private void drawFrame(GuiGraphics g, float x, float y, float w, float h, int accent, int A) {
         GfxEngine.glow(g, x - 4, y - 4, w + 8, h + 8, 6, 8f, ColorUtil.alpha(accent, (int) (60 * A / 255f)));
         GfxEngine.rounded(g, x, y, w, h, 5, ColorUtil.alpha(accent, (int) (24 * A / 255f)));
         GfxEngine.outline(g, x, y, w, h, 5, ColorUtil.alpha(accent, (int) (235 * A / 255f)), 1.5f);
     }
 
-    /** Стиль «Уголки»: четыре акцентных уголка + едва заметный контур. */
-    private void drawCorners(GuiGraphics g, int x, int y, int w, int h, int accent, int A) {
-        GfxEngine.outline(g, x, y, w, h, 5, ColorUtil.rgba(255, 255, 255, (int) (36 * A / 255f)), 1f);
-        float len = Math.max(6f, Math.min(w, h) * 0.3f);
-        float th = 2f;
-        float a2 = 255f * A / 255f;
-        // верх-лево, верх-право, низ-лево, низ-право
-        GfxEngine.rounded(g, x - 1, y - 1, len, th, 1, ColorUtil.alpha(accent, (int) a2));
-        GfxEngine.rounded(g, x - 1, y - 1, th, len, 1, ColorUtil.alpha(accent, (int) a2));
-        GfxEngine.rounded(g, x + w + 1 - len, y - 1, len, th, 1, ColorUtil.alpha(accent, (int) a2));
-        GfxEngine.rounded(g, x + w + 1 - th, y - 1, th, len, 1, ColorUtil.alpha(accent, (int) a2));
-        GfxEngine.rounded(g, x - 1, y + h + 1 - th, len, th, 1, ColorUtil.alpha(accent, (int) a2));
-        GfxEngine.rounded(g, x - 1, y + h + 1 - len, th, len, 1, ColorUtil.alpha(accent, (int) a2));
-        GfxEngine.rounded(g, x + w + 1 - len, y + h + 1 - th, len, th, 1, ColorUtil.alpha(accent, (int) a2));
-        GfxEngine.rounded(g, x + w + 1 - th, y + h + 1 - len, th, len, 1, ColorUtil.alpha(accent, (int) a2));
+    /**
+     * Стиль «Уголки»: четыре уголка-капсулы с мягким свечением.
+     * Свечение и длина уголков плавно «дышат» (синус абсолютного времени),
+     * цвет стекает по уголкам от акцента к акценту-2.
+     */
+    private void drawCorners(GuiGraphics g, float x, float y, float w, float h,
+                             int accent, int accent2, int A, float t) {
+        float k = A / 255f;
+        // тихий контур-подложка
+        GfxEngine.outline(g, x, y, w, h, 5, ColorUtil.rgba(255, 255, 255, (int) (36 * k)), 1f);
+        // мягкое свечение за уголками — дышит в такт с их длиной
+        float pulse = 0.82f + 0.18f * (float) Math.sin(t * 2.3f);
+        GfxEngine.glow(g, x - 3, y - 3, w + 6, h + 6, 7, 9f,
+                ColorUtil.alpha(accent, (int) (46 * k * pulse)));
+        float len = Math.max(6f, Math.min(w, h) * 0.3f) * (0.94f + 0.06f * (float) Math.sin(t * 2.3f));
+        float th = 2.2f;
+        int a2 = Math.round(255f * k);
+        // цвет стекает от уголка к уголку
+        corner(g, x - 1, y - 1, len, th, false, false, ColorUtil.alpha(accent, a2));
+        corner(g, x + w + 1, y - 1, len, th, true, false,
+                ColorUtil.alpha(ColorUtil.lerp(accent, accent2, 0.34f), a2));
+        corner(g, x - 1, y + h + 1, len, th, false, true,
+                ColorUtil.alpha(ColorUtil.lerp(accent, accent2, 0.67f), a2));
+        corner(g, x + w + 1, y + h + 1, len, th, true, true, ColorUtil.alpha(accent2, a2));
     }
 
-    /** Стиль «Свечение»: мягкое акцентное облако вокруг цели. */
-    private void drawGlow(GuiGraphics g, int x, int y, int w, int h, int accent, int accent2, int A) {
+    /**
+     * Одна Г-образная скобка уголка: две капсулы (пилюли) со скруглением
+     * на концах. (ex, ey) — наружная точка уголка; horizFlip/vertFlip —
+     * растут ли пилюли влево/вверх (правые и нижние уголки).
+     */
+    private static void corner(GuiGraphics g, float ex, float ey, float len, float th,
+                                boolean horizFlip, boolean vertFlip, int argb) {
+        float r = th / 2f;
+        float hx = horizFlip ? ex - len + th : ex;
+        float vy = vertFlip ? ey - len + th : ey;
+        GfxEngine.rounded(g, hx, ey, len, th, r, argb);
+        GfxEngine.rounded(g, ex, vy, th, len, r, argb);
+    }
+
+    /** Стиль «Свечение»: мягкое акцентное облако вокруг цели,
+     *  яркость плавно пульсирует (синус абсолютного времени). */
+    private void drawGlow(GuiGraphics g, float x, float y, float w, float h,
+                          int accent, int accent2, int A, float t) {
         float k = A / 255f;
-        GfxEngine.glow(g, x - 8, y - 8, w + 16, h + 16, 10, 12f, ColorUtil.alpha(accent, (int) (110 * k)));
+        float pulse = 0.86f + 0.14f * (float) Math.sin(t * 2.0f);
+        GfxEngine.glow(g, x - 8, y - 8, w + 16, h + 16, 10, 12f,
+                ColorUtil.alpha(accent, (int) (110 * k * pulse)));
         GfxEngine.roundedGradient(g, x, y, w, h, 7,
                 ColorUtil.alpha(accent, (int) (34 * k)), ColorUtil.alpha(accent2, (int) (18 * k)));
         GfxEngine.outline(g, x, y, w, h, 7, ColorUtil.rgba(255, 255, 255, (int) (70 * k)), 1f);
     }
 
-    /** Полоска здоровья: плавно доезжает до нового значения.
+    /** Полоска здоровья: значение доезжает плавно, а «хвост» урона
+     *  (красный сегмент) догоняет медленнее — классика современных клиентов.
      *  В стиле «Круг» рисуется под кругом по центру (следует за полётом);
      *  в остальных — под рамкой цели. */
-    private void drawHealth(GuiGraphics g, Target st, LivingEntity le, int x, int y, int w, int yBottom,
+    private void drawHealth(GuiGraphics g, Target st, LivingEntity le, float x, float y, float w, float yBottom,
                             int accent, int A) {
         float frac = Math.max(0f, Math.min(1f, le.getHealth() / Math.max(1f, le.getMaxHealth())));
         if (st.hp == null) {
             st.hp = new Animation(frac, 10);
+            st.hpGhost = new Animation(frac, 3f);
         }
         float shown = st.hp.apply(frac);
+        float ghost = st.hpGhost.apply(frac);
         boolean circle = "Круг".equals(style.get());
-        int barW = circle
+        float barW = circle
                 ? Math.max(26, Math.min(64, Math.round(healthR * 0.9f)))
                 : Math.min(54, Math.max(24, w / 2));
-        int bx = circle
-                ? Math.round(healthCx - barW / 2f)
-                : x + (w - barW) / 2;
-        int by = circle
-                ? Math.round(healthCyBottom + 6)
+        float bx = circle
+                ? healthCx - barW / 2f
+                : x + (w - barW) / 2f;
+        float by = circle
+                ? healthCyBottom + 6
                 : yBottom + 4;
         GfxEngine.rounded(g, bx, by, barW, 3.5f, 1.75f, ColorUtil.rgba(5, 6, 10, (int) (165 * A / 255f)));
         // мягкое свечение под полоской — читается даже на светлом фоне
         GfxEngine.rounded(g, bx - 1, by - 1, barW + 2, 5.5f, 2.75f,
                 ColorUtil.rgba(5, 6, 10, (int) (70 * A / 255f)));
-        int fillW = Math.max(3, Math.round(barW * shown));
+        // «хвост» урона: красный сегмент от текущего значения до догоняющего
+        if (ghost > shown + 0.004f) {
+            float ghostW = Math.max(1f, barW * (ghost - shown));
+            GfxEngine.rounded(g, bx + barW * shown, by, ghostW, 3.5f, 1.75f,
+                    ColorUtil.rgba(248, 113, 113, (int) (150 * A / 255f)));
+        }
+        float fillW = Math.max(3, barW * shown);
         // цвет: зелёный при полном здоровье -> акцент -> красный на минимуме
         int col;
         if (shown > 0.5f) {
@@ -582,6 +668,6 @@ public class TargetEspModule extends Module {
         } else {
             col = ColorUtil.lerp(ColorUtil.rgb(248, 113, 113), accent, shown * 2f);
         }
-        GfxEngine.rounded(g, bx, by, fillW, 3.5f, 1.75f, ColorUtil.alpha(col, Math.round(255f * A / 255f)));
+        GfxEngine.rounded(g, bx, by, fillW, 3.5f, 1.75f, ColorUtil.alpha(col, A));
     }
 }
