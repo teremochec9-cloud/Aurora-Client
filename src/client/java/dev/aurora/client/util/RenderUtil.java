@@ -247,6 +247,15 @@ public final class RenderUtil {
         drawText(g, font, s, cx - width(font, s, theme) / 2f, y, color, theme);
     }
 
+    /**
+     * Базовая линия для вертикального центрирования строки по метрикам
+     * шрифта NanoVG: при размере 9px кап-высота — 7px (TEXT_BASELINE),
+     * центр кап-области на 3.5px выше базовой линии → baseline = centerY + 3.5.
+     */
+    public static float centerBaselineY(float centerY) {
+        return centerY + GfxEngine.TEXT_BASELINE / 2f;
+    }
+
     /* ------------------------------------------------------------------ */
     /*  Крупный текст (заголовки, логотипы)                                */
     /* ------------------------------------------------------------------ */

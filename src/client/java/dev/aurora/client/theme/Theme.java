@@ -19,8 +19,8 @@ public class Theme {
     public int accent2 = ColorUtil.rgb(99, 102, 241);
     /** Радужный режим акцента. */
     public boolean rainbow = false;
-    /** Прозрачность панелей (0..1). */
-    public float backgroundAlpha = 0.55f;
+    /** Прозрачность панелей (0..1) — стиль Wexside/Delta: rgba(15, 16, 22, 0.82). */
+    public float backgroundAlpha = 0.82f;
     /** Сила блюра за меню (0..10). */
     public int blurStrength = 10;
     /** Включить блюр за меню. */
@@ -71,8 +71,16 @@ public class Theme {
         return accentCache;
     }
 
+    /** Радиус скругления панелей, карточек и кнопок (Wexside/Delta — 8px). */
+    public static final float PANEL_RADIUS = 8f;
+
     public int panelColor() {
-        return ColorUtil.alpha(ColorUtil.rgb(17, 18, 27), (int) (backgroundAlpha * 255));
+        return ColorUtil.alpha(ColorUtil.rgb(15, 16, 22), (int) (backgroundAlpha * 255));
+    }
+
+    /** Плотная подложка модальных окон и пипетки цвета — почти непрозрачная. */
+    public int modalColor() {
+        return ColorUtil.alpha(ColorUtil.rgb(11, 12, 18), 243);
     }
 
     public int borderColor() {
@@ -96,7 +104,7 @@ public class Theme {
         accent = ColorUtil.rgb(139, 92, 246);
         accent2 = ColorUtil.rgb(99, 102, 241);
         rainbow = false;
-        backgroundAlpha = 0.55f;
+        backgroundAlpha = 0.82f;
         blurStrength = 10;
         blur = true;
         animations = true;
