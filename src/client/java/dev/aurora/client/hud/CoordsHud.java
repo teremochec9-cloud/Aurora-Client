@@ -18,9 +18,10 @@ public class CoordsHud extends HudModule {
 
     @Override
     public int width() {
-        Minecraft mc = Minecraft.getInstance();
         // ширина по той же кэш-строке, что рисуется: капсула не переполняется
-        return RenderUtil.width(mc.font, "XYZ: " + posText(mc), theme()) + 12;
+        // и обнимает фактический текст ровными отступами
+        Minecraft mc = Minecraft.getInstance();
+        return capsuleW("XYZ: " + posText(mc), theme());
     }
 
     @Override
@@ -47,7 +48,7 @@ public class CoordsHud extends HudModule {
     @Override
     protected void renderContent(GuiGraphics g, Font font, DeltaTracker dt, Theme theme, Minecraft mc) {
         String pos = posText(mc);
-        RenderUtil.drawText(g, font, "XYZ: ", 5, 3, theme.textSecondary(), theme);
-        RenderUtil.drawText(g, font, pos, 5 + RenderUtil.width(font, "XYZ: ", theme), 3, theme.textPrimary(), theme);
+        RenderUtil.drawText(g, font, "XYZ: ", PAD, 3, theme.textSecondary(), theme);
+        RenderUtil.drawText(g, font, pos, PAD + RenderUtil.width(font, "XYZ: ", theme), 3, theme.textPrimary(), theme);
     }
 }

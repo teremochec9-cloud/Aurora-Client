@@ -39,22 +39,22 @@ public class KeystrokesHud extends HudModule {
         return showCps.get() ? base + " " + cps : base;
     }
 
-    /** Ширина кнопки мыши: по самому длинному ожидаемому тексту (до 3 цифр CPS). */
-    private int mouseW(Font font, Theme theme) {
-        int need = showCps.get()
-                ? Math.max(
-                        RenderUtil.width(font, "ЛКМ 000", theme),
-                        RenderUtil.width(font, "ПКМ 000", theme))
-                : Math.max(
-                        RenderUtil.width(font, "ЛКМ", theme),
-                        RenderUtil.width(font, "ПКМ", theme));
+    /** Ширина кнопки мыши — по ФАКТИЧЕСКОМУ текущему тексту обеих кнопок
+     *  (динамическая ширина подложки от ширины текста): берём максимум,
+     *  чтобы обе кнопки были одинаковыми и текст никогда не налезал
+     *  на соседний. +12 — по 6px внутреннего отступа с каждой стороны. */
+    private int mouseW(Font font, Theme theme, String lmbLabel, String rmbLabel) {
+        int need = Math.max(RenderUtil.width(font, lmbLabel, theme),
+                RenderUtil.width(font, rmbLabel, theme));
         return Math.max(44, need + 12);
     }
 
     @Override
     public int width() {
         Minecraft mc = Minecraft.getInstance();
-        return mouseW(mc.font, AuroraClient.theme()) * 2 + GAP;
+        return mouseW(mc.font, AuroraClient.theme(),
+                mouseLabel("ЛКМ", ClickTracker.leftCps()),
+                mouseLabel("ПКМ", ClickTracker.rightCps())) * 2 + GAP;
     }
 
     @Override
@@ -72,7 +72,9 @@ public class KeystrokesHud extends HudModule {
         boolean rmb = ClickTracker.rightDown;
 
         int totalW = width();
-        int mw = mouseW(font, theme);
+        String lmbLabel = mouseLabel("ЛКМ", ClickTracker.leftCps());
+        String rmbLabel = mouseLabel("ПКМ", ClickTracker.rightCps());
+        int mw = mouseW(font, theme, lmbLabel, rmbLabel);
         // клавиатурный блок центрируется над кнопками мыши
         int keyX = (totalW - KEYS_W) / 2;
         int mouseRowY = (KEY + GAP) * 2;
@@ -84,8 +86,8 @@ public class KeystrokesHud extends HudModule {
         key(g, font, keyX + KEY + GAP, KEY + GAP, "S", s, theme);
         key(g, font, keyX + (KEY + GAP) * 2, KEY + GAP, "D", d, theme);
         // ЛКМ / ПКМ: две независимые кнопки, текст не пересекается
-        mouseKey(g, font, 0, mouseRowY, mw, mouseLabel("ЛКМ", ClickTracker.leftCps()), lmb, theme);
-        mouseKey(g, font, mw + GAP, mouseRowY, mw, mouseLabel("ПКМ", ClickTracker.rightCps()), rmb, theme);
+        mouseKey(g, font, 0, mouseRowY, mw, lmbLabel, lmb, theme);
+        mouseKey(g, font, mw + GAP, mouseRowY, mw, rmbLabel, rmb, theme);
     }
 
     private void key(GuiGraphics g, Font font, int x, int y, String label, boolean pressed, Theme theme) {

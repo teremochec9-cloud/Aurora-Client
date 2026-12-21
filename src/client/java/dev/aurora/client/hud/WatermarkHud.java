@@ -29,9 +29,11 @@ public class WatermarkHud extends HudModule {
     @Override
     public int width() {
         Minecraft mc = Minecraft.getInstance();
-        // +15: 6 слева + 6 после имени + 3 запаса — текст не упирается в край капсулы
+        // капсула обнимает фактический текст: PAD слева + имя + 6px
+        // между блоками + хвост + PAD справа. Визуально — ровно 8px
+        // от края капсулы с обеих сторон (стиль Wexside/Delta)
         return RenderUtil.width(mc.font, Theme.CLIENT_NAME, theme())
-                + RenderUtil.width(mc.font, rest(mc), theme()) + 15;
+                + RenderUtil.width(mc.font, rest(mc), theme()) + PAD * 2 + 6;
     }
 
     @Override
@@ -75,7 +77,7 @@ public class WatermarkHud extends HudModule {
     protected void renderContent(GuiGraphics g, Font font, DeltaTracker dt, Theme theme, Minecraft mc) {
         int accentA = theme.accentNow();
         int accentB = theme.accent(1.0f);
-        int x = 6;
+        int x = PAD;
         x += RenderUtil.drawGradientText(g, font, Theme.CLIENT_NAME, x, 3, accentA, accentB, theme) + 6;
         RenderUtil.drawText(g, font, rest(mc), x, 3, theme.textSecondary(), theme);
     }

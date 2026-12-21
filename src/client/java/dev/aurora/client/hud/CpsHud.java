@@ -19,9 +19,13 @@ public class CpsHud extends HudModule {
 
     @Override
     public int width() {
-        Minecraft mc = Minecraft.getInstance();
-        // 3 цифры CPS + запас справа
-        return RenderUtil.width(mc.font, "CPS: 000", theme()) + 12;
+        // ширина — по фактической (закэшированной) строке «CPS: 12»
+        return capsuleW("CPS: " + cpsText(), theme());
+    }
+
+    /** Та же закэшированная строка, что рисуется. */
+    private String cpsText() {
+        return cached("cps", 250, () -> String.valueOf(ClickTracker.leftCps() + ClickTracker.rightCps()));
     }
 
     @Override
@@ -35,8 +39,8 @@ public class CpsHud extends HudModule {
 
     @Override
     protected void renderContent(GuiGraphics g, Font font, DeltaTracker dt, Theme theme, Minecraft mc) {
-        String cpsStr = cached("cps", 250, () -> String.valueOf(ClickTracker.leftCps() + ClickTracker.rightCps()));
-        RenderUtil.drawText(g, font, "CPS: ", 5, 3, theme.textSecondary(), theme);
-        RenderUtil.drawText(g, font, cpsStr, 5 + RenderUtil.width(font, "CPS: ", theme), 3, theme.accentNow(), theme);
+        String cpsStr = cpsText();
+        RenderUtil.drawText(g, font, "CPS: ", PAD, 3, theme.textSecondary(), theme);
+        RenderUtil.drawText(g, font, cpsStr, PAD + RenderUtil.width(font, "CPS: ", theme), 3, theme.accentNow(), theme);
     }
 }

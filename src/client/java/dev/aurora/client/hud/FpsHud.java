@@ -19,9 +19,15 @@ public class FpsHud extends HudModule {
 
     @Override
     public int width() {
+        // ширина — по фактической (закэшированной) строке: капсула
+        // обнимает текст, отступы одинаковые с обеих сторон
+        return capsuleW("FPS: " + fpsText(), theme());
+    }
+
+    /** Та же закэшированная строка, что рисуется (без «дыхания» ширины). */
+    private String fpsText() {
         Minecraft mc = Minecraft.getInstance();
-        // до 4 цифр FPS — текст не вылезает за капсулу никогда
-        return RenderUtil.width(mc.font, "FPS: 0000", theme()) + 12;
+        return cached("fps", 250, () -> String.valueOf(mc.getFps()));
     }
 
     @Override
@@ -35,10 +41,10 @@ public class FpsHud extends HudModule {
 
     @Override
     protected void renderContent(GuiGraphics g, Font font, DeltaTracker dt, Theme theme, Minecraft mc) {
-        String fpsStr = cached("fps", 250, () -> String.valueOf(mc.getFps()));
+        String fpsStr = fpsText();
         int fps = mc.getFps();
         int color = fps >= 120 ? ColorUtil.rgb(134, 239, 172) : fps >= 60 ? theme.textPrimary() : ColorUtil.rgb(252, 165, 165);
-        RenderUtil.drawText(g, font, "FPS: ", 5, 3, theme.textSecondary(), theme);
-        RenderUtil.drawText(g, font, fpsStr, 5 + RenderUtil.width(font, "FPS: ", theme), 3, color, theme);
+        RenderUtil.drawText(g, font, "FPS: ", PAD, 3, theme.textSecondary(), theme);
+        RenderUtil.drawText(g, font, fpsStr, PAD + RenderUtil.width(font, "FPS: ", theme), 3, color, theme);
     }
 }
