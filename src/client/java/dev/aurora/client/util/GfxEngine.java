@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import org.joml.Matrix3x2f;
 import org.joml.Matrix3x2fc;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.nanovg.NanoVG;
 import org.lwjgl.nanovg.NanoVGGL3;
 import org.lwjgl.nanovg.NVGColor;
@@ -15,7 +16,9 @@ import org.lwjgl.nanovg.NVGPaint;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL33;
 import org.slf4j.Logger;
@@ -23,9 +26,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
@@ -82,6 +88,169 @@ public final class GfxEngine {
     private static NVGPaint paint;
     /** Переиспользуемый габарит команды для ручного scissor. */
     private static final float[] BB = new float[4];
+    /** Переиспользуемый rect для передачи scissor в команду — раньше
+     *  здесь аллоцировался новый массив на КАЖДУЮ команду с отсечением
+     *  (сотни мелких объектов за кадр — лишняя работа GC, рывки FPS). */
+    private static final float[] SCISSOR_RECT = new float[4];
+
+    /* ------------------------------------------------------------------ */
+    /*  Кэш измерений текста (стабильный FPS)                              */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Ширины строк кэшируются по самой строке: интерфейс каждый кадр
+     * измеряет одни и те же надписи (имена модулей, значения настроек,
+     * заголовки) — nvgTextBounds гонит полный глиф-лейаут с кернингом.
+     * Ключ — String (уже живёт в вызывающем коде), значение — маленькая
+     * таблица (размер, жирность) → ширина, без аллокаций при попадании.
+     * Живые значения (FPS, координаты, часы) просто обновляют свои ячейки;
+     * при переполнении кэш целиком сбрасывается — рост памяти исключён.
+     */
+    private static final Map<String, WidthCache> WIDTH_CACHE = new HashMap<>(256);
+    private static final int WIDTH_CACHE_MAX = 1024;
+
+    /** Слоты (размер, жирность, ширина) для одной строки. */
+    private static final class WidthCache {
+        static final int SLOTS = 4;
+        final float[] sizes = new float[SLOTS];
+        final boolean[] bolds = new boolean[SLOTS];
+        final float[] widths = new float[SLOTS];
+        int count;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Снимок GL-состояния вокруг NanoVG-фрейма                           */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Снимок GL-состояния до кадра Aurora и его восстановление после.
+     *
+     * <p>NanoVG и наш render pass трогают состояние, которое Minecraft
+     * считает СВОИМ: blend-функцию (NanoVG выставляет premultiplied на
+     * каждый draw call), стенсил (функции/маски для заливки контуров),
+     * depth-маску, scissor, активный текстурный юнит и привязанные
+     * program/VAO/VBO/текстуры. Кэш состояний RenderSystem не знает о
+     * наших изменениях: если фактический GL отличается от кэша, ванилла
+     * не перевыставляет своё — и следующие слои рисуются с чужой
+     * blend-функцией и масками (артефакты, «пустые» слои). Снимок до
+     * мутаций + восстановление после — инвариант «GL как до нас»,
+     * выполняется и на исключении (finally).</p>
+     *
+     * <p>Снимок живёт один кадр; чтения glGet* дешёвые и разовые за кадр.</p>
+     */
+    private static final class GlSnapshot {
+        // флаги включения
+        boolean blend, depthTest, stencilTest, cullFace, scissorTest;
+        // blend-функция (NanoVG ставит свою на каждый draw call)
+        int blendSrcRgb, blendDstRgb, blendSrcA, blendDstA;
+        // маски и стенсил-функция/операции (NanoVG меняет их для заливок)
+        boolean depthMask;
+        int stencilMask, stencilFunc, stencilRef, stencilValueMask;
+        int stencilFail, stencilZFail, stencilZPass;
+        // привязанные объекты
+        int program, arrayBuffer, elementBuffer, vertexArray;
+        int drawFramebuffer;
+        int sampler0;
+        int activeTexture;
+        int texture0;      // биндинг GL_TEXTURE_2D на юните 0
+        int textureActive; // биндинг на исходно-активном юните
+        // геометрия
+        final int[] viewport = new int[4];
+        final int[] scissorBox = new int[4];
+        /** Переиспользуемый буфер для 4-компонентных glGet. */
+        final IntBuffer tmp = BufferUtils.createIntBuffer(4);
+
+        void capture() {
+            blend = GL11.glIsEnabled(GL11.GL_BLEND);
+            depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            stencilTest = GL11.glIsEnabled(GL11.GL_STENCIL_TEST);
+            cullFace = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+            scissorTest = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+            blendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+            blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+            blendSrcA = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+            blendDstA = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+            depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+            stencilMask = GL11.glGetInteger(GL11.GL_STENCIL_WRITEMASK);
+            stencilFunc = GL11.glGetInteger(GL11.GL_STENCIL_FUNC);
+            stencilRef = GL11.glGetInteger(GL11.GL_STENCIL_REF);
+            stencilValueMask = GL11.glGetInteger(GL11.GL_STENCIL_VALUE_MASK);
+            stencilFail = GL11.glGetInteger(GL11.GL_STENCIL_FAIL);
+            stencilZFail = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_FAIL);
+            stencilZPass = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_PASS);
+            program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+            arrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+            elementBuffer = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
+            vertexArray = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+            drawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            sampler0 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
+            activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+            textureActive = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            if (activeTexture != GL13.GL_TEXTURE0) {
+                // биндинг на юните 0 читается только переключением юнита;
+                // переключение — тоже часть состояния, поэтому возвращаем
+                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                texture0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+                GL13.glActiveTexture(activeTexture);
+            } else {
+                texture0 = textureActive;
+            }
+            read4(GL11.GL_VIEWPORT, viewport);
+            read4(GL11.GL_SCISSOR_BOX, scissorBox);
+        }
+
+        private void read4(int pname, int[] out) {
+            tmp.clear();
+            GL11.glGetIntegerv(pname, tmp);
+            tmp.rewind();
+            for (int i = 0; i < 4; i++) {
+                out[i] = tmp.get();
+            }
+        }
+
+        void restore() {
+            // объекты, которые связывали NanoVG и наш проход
+            GL20.glUseProgram(program);
+            GL30.glBindVertexArray(vertexArray);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, arrayBuffer);
+            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elementBuffer);
+            // текстуры: юнит 0 и исходно-активный юнит
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture0);
+            GL33.glBindSampler(0, sampler0);
+            if (activeTexture != GL13.GL_TEXTURE0) {
+                GL13.glActiveTexture(activeTexture);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureActive);
+            }
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+            // геометрия
+            GL11.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            GL11.glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
+            // стенсил: функция и операции
+            GL11.glStencilFunc(stencilFunc, stencilRef, stencilValueMask);
+            GL11.glStencilOp(stencilFail, stencilZFail, stencilZPass);
+            GL11.glStencilMask(stencilMask);
+            // глубина и смешивание
+            GL11.glDepthMask(depthMask);
+            GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcA, blendDstA);
+            setEnabled(GL11.GL_BLEND, blend);
+            setEnabled(GL11.GL_DEPTH_TEST, depthTest);
+            setEnabled(GL11.GL_STENCIL_TEST, stencilTest);
+            setEnabled(GL11.GL_CULL_FACE, cullFace);
+            setEnabled(GL11.GL_SCISSOR_TEST, scissorTest);
+        }
+
+        private static void setEnabled(int cap, boolean on) {
+            if (on) {
+                GL11.glEnable(cap);
+            } else {
+                GL11.glDisable(cap);
+            }
+        }
+    }
+
+    /** Единственный переиспользуемый снимок — аллокация один раз. */
+    private static final GlSnapshot GL_SNAPSHOT = new GlSnapshot();
 
     private GfxEngine() {
     }
@@ -240,8 +409,13 @@ public final class GfxEngine {
             float ay0 = pose.m01() * x0 + pose.m11() * y0 + pose.m21();
             float ax1 = pose.m00() * x1 + pose.m10() * y1 + pose.m20();
             float ay1 = pose.m01() * x1 + pose.m11() * y1 + pose.m21();
-            c.scissor(new float[]{Math.min(ax0, ax1), Math.min(ay0, ay1),
-                    Math.abs(ax1 - ax0), Math.abs(ay1 - ay0)});
+            // переиспользуемый rect: Cmd.scissor копирует значения в поля,
+            // аллокации на команду нет (см. SCISSOR_RECT)
+            SCISSOR_RECT[0] = Math.min(ax0, ax1);
+            SCISSOR_RECT[1] = Math.min(ay0, ay1);
+            SCISSOR_RECT[2] = Math.abs(ax1 - ax0);
+            SCISSOR_RECT[3] = Math.abs(ay1 - ay0);
+            c.scissor(SCISSOR_RECT);
         } else {
             c.scissor(null);
         }
@@ -658,9 +832,31 @@ public final class GfxEngine {
         if (s == null || s.isEmpty() || !ensureReady()) {
             return 0;
         }
+        // кэш: интерфейс измеряет одни и те же строки каждый кадр —
+        // глиф-лейаут NanoVG (кернинг, шейпы) выполняется только при промахе
+        WidthCache c = WIDTH_CACHE.get(s);
+        if (c == null) {
+            if (WIDTH_CACHE.size() >= WIDTH_CACHE_MAX) {
+                WIDTH_CACHE.clear();
+            }
+            c = new WidthCache();
+            WIDTH_CACHE.put(s, c);
+        }
+        for (int i = 0; i < c.count; i++) {
+            if (c.sizes[i] == size && c.bolds[i] == bold) {
+                return c.widths[i];
+            }
+        }
         NanoVG.nvgFontSize(ctx, size);
         NanoVG.nvgFontFaceId(ctx, bold ? fontSemiBold : fontMedium);
-        return NanoVG.nvgTextBounds(ctx, 0, 0, s, (float[]) null);
+        float w = NanoVG.nvgTextBounds(ctx, 0, 0, s, (float[]) null);
+        if (c.count < WidthCache.SLOTS) {
+            c.sizes[c.count] = size;
+            c.bolds[c.count] = bold;
+            c.widths[c.count] = w;
+            c.count++;
+        }
+        return w;
     }
 
     /** Ширина строки стандартным шрифтом интерфейса. */
@@ -724,6 +920,10 @@ public final class GfxEngine {
             // а MC часто оставляет активным другой юнит (тогда текст сэмплирует «пустоту»)
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL33.glBindSampler(0, 0);
+            // снимок GL-состояния ДО всех наших мутаций: проход и NanoVG
+            // трогают blend/стенсил/маски/биндинги — после кадра возвращаем
+            // «как было», иначе кэш RenderSystem разъезжается с фактическим GL
+            GL_SNAPSHOT.capture();
             try (RenderPass pass = openPass(target)) {
                 // на случай, если ванилла оставила scissor включённым
                 GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -770,9 +970,13 @@ public final class GfxEngine {
                     }
                 }
                 NanoVG.nvgEndFrame(ctx);
-                GL11.glDepthMask(true);
             } catch (Throwable t) {
                 LOGGER.error("Aurora: сбой отрисовки NanoVG", t);
+            } finally {
+                // вернуть GL в состояние «как до кадра Aurora» — даже если
+                // отрисовка сорвалась посреди фрейма. Раньше здесь стоял
+                // безусловный glDepthMask(true), затирающий чужую маску глубины
+                GL_SNAPSHOT.restore();
             }
         } finally {
             // вернуть команды в пул — на следующий кадр без аллокаций
