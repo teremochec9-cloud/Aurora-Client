@@ -39,7 +39,10 @@ import java.util.Random;
  *
  * <p>Композиция: анимированная иконка «Полярная звезда»
  * ({@link IconPainter#drawAnimated}) → вордмарк AURORA с переливом
- * по буквам → приветствие с ником → две строки кнопок. Каскад
+ * по буквам → приветствие с ником → две строки кнопок. Кнопки — в стиле
+ * Wexside/Delta: тёмные полупрозрачные подложки rgba(15, 16, 22, 0.82),
+ * постоянные мягкие тени, акцентное свечение при наведении, обводки 1px
+ * и скругления 8px ({@link Theme#PANEL_RADIUS}). Каскад
  * появления: каждый элемент выезжает чуть позже предыдущего.
  * Курсор мягко сдвигает слои фона (параллакс с инерцией).</p>
  */
@@ -512,9 +515,13 @@ public class AuroraTitleScreen extends Screen {
 
         boolean primary = index == 0; // «Одиночная игра» — акцентная
 
-        // мягкое свечение за кнопкой при наведении
+        // постоянная мягкая тень — кнопки «парят» над фоном (Wexside/Delta)
+        GfxEngine.dropShadow(g, x - 1, by + 2, w + 2, h + 2, Theme.PANEL_RADIUS, 3f, 9f,
+                ColorUtil.alpha(0x05060A, (int) (110 * bt)));
+
+        // акцентное свечение за кнопкой при наведении
         if (hv > 0.02f) {
-            GfxEngine.dropShadow(g, x - 1, by - 1, w + 2, h + 2, h / 2f, 1.5f, 9f,
+            GfxEngine.dropShadow(g, x - 1, by - 1, w + 2, h + 2, Theme.PANEL_RADIUS, 1.5f, 9f,
                     ColorUtil.alpha(theme.accentNow(), (int) ((primary ? 70 : 52) * hv * bt)));
         }
 
@@ -529,26 +536,28 @@ public class AuroraTitleScreen extends Screen {
             // primary: фирменный градиент акцента на чёрном — главный акцент экрана
             int gradTop = ColorUtil.lerp(theme.accent(0.05f), theme.accent(0.3f), hv);
             int gradBottom = ColorUtil.lerp(theme.accent(0.95f), theme.accent(0.7f), hv);
-            GfxEngine.roundedGradient(g, x, by, w, h, h / 3.2f,
+            GfxEngine.roundedGradient(g, x, by, w, h, Theme.PANEL_RADIUS,
                     ColorUtil.alpha(gradTop, (int) (240 * bt)),
                     ColorUtil.alpha(gradBottom, (int) (240 * bt)));
-            GfxEngine.outline(g, x, by, w, h, h / 3.2f,
+            GfxEngine.outline(g, x, by, w, h, Theme.PANEL_RADIUS,
                     ColorUtil.rgba(255, 255, 255, (int) ((52 + 42 * hv) * bt)), 1f);
             RenderUtil.drawCenteredText(g, font, BT[index], x + w / 2f,
                     by + h / 2f - RenderUtil.fontHeight(font) / 2f + 1,
                     ColorUtil.alpha(ColorUtil.rgb(255, 255, 255), (int) (255 * bt)), theme);
         } else {
-            // вторичные: тёмное стекло — глубже ванильных, читается на черноте
-            int fill = ColorUtil.lerp(ColorUtil.rgba(17, 19, 30, 226),
-                    ColorUtil.rgba(33, 37, 56, 240), hv);
-            GfxEngine.rounded(g, x, by, w, h, h / 3.2f,
+            // вторичные: тёмная полупрозрачная подложка rgba(15, 16, 22, 0.82),
+            // при наведении плавно светлеет (lerp)
+            int fill = ColorUtil.lerp(ColorUtil.rgba(15, 16, 22, 209),
+                    ColorUtil.rgba(30, 33, 48, 224), hv);
+            GfxEngine.rounded(g, x, by, w, h, Theme.PANEL_RADIUS,
                     ColorUtil.alpha(fill, (int) (ColorUtil.alphaI(fill) * bt)));
             int outline = ColorUtil.lerp(ColorUtil.rgba(255, 255, 255, 30),
                     ColorUtil.alpha(theme.accentNow(), 200), hv);
-            GfxEngine.outline(g, x, by, w, h, h / 3.2f,
+            GfxEngine.outline(g, x, by, w, h, Theme.PANEL_RADIUS,
                     ColorUtil.alpha(outline, (int) (ColorUtil.alphaI(outline) * bt)), 1f);
             // тонкая светлая кромка сверху — «стекло»
-            GfxEngine.rounded(g, x + h / 3.2f + 2, by + 1, w - (h / 3.2f + 2) * 2, 1, 0.5f,
+            float edgeInset = Theme.PANEL_RADIUS + 2;
+            GfxEngine.rounded(g, x + edgeInset, by + 1, w - edgeInset * 2, 1, 0.5f,
                     ColorUtil.rgba(255, 255, 255, (int) (24 * bt)));
 
             int textColor = ColorUtil.lerp(theme.textSecondary(), ColorUtil.rgb(255, 255, 255), hv);
@@ -592,11 +601,11 @@ public class AuroraTitleScreen extends Screen {
 
             int fill = ColorUtil.lerp(ColorUtil.rgba(255, 255, 255, 10),
                     ColorUtil.alpha(theme.accentNow(), 72), hv);
-            GfxEngine.rounded(g, bx, y, tw, 20, 10,
+            GfxEngine.rounded(g, bx, y, tw, 20, 8,
                     ColorUtil.alpha(fill, (int) (ColorUtil.alphaI(fill) * appearT)));
             int outline = ColorUtil.lerp(ColorUtil.rgba(255, 255, 255, 18),
                     ColorUtil.alpha(theme.accentNow(), 125), hv);
-            GfxEngine.outline(g, bx, y, tw, 20, 10,
+            GfxEngine.outline(g, bx, y, tw, 20, 8,
                     ColorUtil.alpha(outline, (int) (ColorUtil.alphaI(outline) * appearT)), 1f);
             int col = ColorUtil.lerp(theme.textSecondary(), ColorUtil.rgb(255, 255, 255), hv);
             RenderUtil.drawText(g, font, label, bx + 9, y + 10 - RenderUtil.fontHeight(font) / 2f + 1,
