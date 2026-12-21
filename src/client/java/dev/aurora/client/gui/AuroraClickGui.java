@@ -40,9 +40,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * ClickGUI Aurora: единое стеклянное окно (радиус 12) с боковой панелью,
- * карточками модулей в две колонки (радиус 8), pill-тумблерами, плавными
- * слайдерами, поиском и кнопкой HUD-редактора.
+ * ClickGUI Aurora: единое тёмное окно rgba(15, 16, 22, 0.82) с радиусом 8
+ * (стиль Wexside/Delta), боковой панелью, карточками модулей в две колонки,
+ * pill-тумблерами, плавными слайдерами, поиском и кнопкой HUD-редактора.
  *
  * <p>Отрисовка разбита на слои (strata): сначала все формы SDF-движка,
  * затем текст — поэтому панели никогда не перекрывают подписи, а
@@ -54,10 +54,10 @@ public class AuroraClickGui extends Screen {
     private static boolean geoLogged;
     private static final int WIN_W = 640;
     private static final int WIN_H = 360;
-    private static final int WIN_R = 14;
+    private static final int WIN_R = (int) Theme.PANEL_RADIUS;
     private static final int SIDEBAR_W = 170;
     private static final int GAP = 8;
-    private static final int CARD_R = 10;
+    private static final int CARD_R = (int) Theme.PANEL_RADIUS;
     private static final int SEARCH_W = 168;
     /** Высота строки категории и шаг между ними. */
     private static final int CAT_H = 24;
@@ -524,9 +524,11 @@ public class AuroraClickGui extends Screen {
                 ColorUtil.rgba(0, 0, 0, (int) (150 * t)));
         GfxEngine.glow(g, winX, winY, WIN_W, WIN_H, WIN_R, 16f,
                 ColorUtil.alpha(theme.accentNow(), (int) (26 * t)));
-        // стеклянная заливка с вертикальным градиентом — глубина вместо плоскости
-        int fillTop = ColorUtil.alpha(ColorUtil.rgb(27, 29, 46), (int) (alpha * 0.92f + 20));
-        int fillBottom = ColorUtil.alpha(ColorUtil.rgb(14, 15, 25), (int) (alpha * 0.92f + 20));
+        // тёмная полупрозрачная подложка rgba(15, 16, 22, 0.82) с лёгким
+        // вертикальным градиентом (сверху чуть светлее) — стиль Wexside/Delta
+        int panelA = Math.round(theme.backgroundAlpha * 255f * (alpha / 255f));
+        int fillTop = ColorUtil.alpha(ColorUtil.rgb(19, 20, 29), panelA);
+        int fillBottom = ColorUtil.alpha(ColorUtil.rgb(15, 16, 22), panelA);
         GfxEngine.roundedGradient(g, winX, winY, WIN_W, WIN_H, WIN_R, fillTop, fillBottom);
         GfxEngine.outline(g, winX, winY, WIN_W, WIN_H, WIN_R,
                 ColorUtil.rgba(255, 255, 255, (int) (30 * t)), 1f);
@@ -547,8 +549,10 @@ public class AuroraClickGui extends Screen {
         // под подсказку «ЛКМ — вкл/выкл…» и под кнопки (замечено на скриншоте)
         int sh = WIN_H - 20 - FOOTER_H + 6;
 
-        GfxEngine.rounded(g, sx, sy, sw, sh, 12, ColorUtil.rgba(255, 255, 255, (int) (6 * t)));
-        GfxEngine.outline(g, sx, sy, sw, sh, 12, ColorUtil.rgba(255, 255, 255, (int) (13 * t)), 1f);
+        // плотная подложка сайдбара — темнее окна на ~12%, радиус 8 (Wexside/Delta)
+        int sbA = Math.round(Math.min(1f, theme.backgroundAlpha + 0.12f) * 255f * t);
+        GfxEngine.rounded(g, sx, sy, sw, sh, 8, ColorUtil.alpha(ColorUtil.rgb(12, 13, 19), sbA));
+        GfxEngine.outline(g, sx, sy, sw, sh, 8, ColorUtil.rgba(255, 255, 255, (int) (13 * t)), 1f);
 
         // ===== бренд-иконка Aurora + чип версии =====
         IconPainter.draw(g, sx + 22, sy + 22, 22, (int) (34 * t));
@@ -727,21 +731,23 @@ public class AuroraClickGui extends Screen {
             Animation hvA = catHoverAnims.computeIfAbsent(cat, k -> new Animation(0, 14));
             float hv = hvA.get();
             String label = RenderUtil.ellipsize(font, cat.title, sw - 33 - 2, theme);
+            float catBaseline = RenderUtil.centerBaselineY(cy + CAT_H / 2f);
             if (active) {
-                RenderUtil.drawTextBold(g, font, label, sx + 33, cy + 8, ColorUtil.rgb(255, 255, 255), theme);
+                RenderUtil.drawTextBold(g, font, label, sx + 33, catBaseline, ColorUtil.rgb(255, 255, 255), theme);
             } else {
                 int col = ColorUtil.lerp(theme.textSecondary(), ColorUtil.rgb(255, 255, 255), hv * 0.6f);
-                RenderUtil.drawText(g, font, label, sx + 33, cy + 8, col, theme);
+                RenderUtil.drawText(g, font, label, sx + 33, catBaseline, col, theme);
             }
             cy += CAT_STEP;
         }
 
         // «Тема»
         float thv = themeRowHoverAnim.get();
+        float themeBaseline = RenderUtil.centerBaselineY(cy + 2 + CAT_H / 2f);
         if (themeTab) {
-            RenderUtil.drawTextBold(g, font, "Тема", sx + 33, cy + 2 + 8, ColorUtil.rgb(255, 255, 255), theme);
+            RenderUtil.drawTextBold(g, font, "Тема", sx + 33, themeBaseline, ColorUtil.rgb(255, 255, 255), theme);
         } else {
-            RenderUtil.drawText(g, font, "Тема", sx + 33, cy + 2 + 8,
+            RenderUtil.drawText(g, font, "Тема", sx + 33, themeBaseline,
                     ColorUtil.lerp(theme.textSecondary(), ColorUtil.rgb(255, 255, 255), thv * 0.6f), theme);
         }
 
@@ -919,14 +925,15 @@ public class AuroraClickGui extends Screen {
             float cw = RenderUtil.width(font, count, theme) + 10;
             GfxEngine.rounded(g, bodyX + 2 + tw + 8, bodyY + 7, cw, 12, 6,
                     ColorUtil.alpha(theme.accentNow(), 46));
-            RenderUtil.drawText(g, font, count, bodyX + 2 + tw + 13, bodyY + 9,
+            RenderUtil.drawText(g, font, count, bodyX + 2 + tw + 13,
+                    RenderUtil.centerBaselineY(bodyY + 13),
                     ColorUtil.alpha(theme.textPrimary(), 200), theme);
         }
 
         int hudW = hudButtonW();
         int hudX = bodyX + bodyW - hudW;
         float hhv = hudBtnHoverAnim.get();
-        RenderUtil.drawText(g, font, "HUD-редактор", hudX + 22, bodyY + 8,
+        RenderUtil.drawText(g, font, "HUD-редактор", hudX + 22, RenderUtil.centerBaselineY(bodyY + 13),
                 ColorUtil.lerp(theme.textSecondary(), ColorUtil.rgb(255, 255, 255), hhv), theme);
 
         // строка поиска: значение, курсор и плейсхолдер — всё через движок
@@ -934,7 +941,7 @@ public class AuroraClickGui extends Screen {
             String value = search.getValue();
             boolean focused = search.isFocused();
             float textX = searchFieldX() + 24;
-            float textY = bodyY + 8;
+            float textY = RenderUtil.centerBaselineY(bodyY + 13) - GfxEngine.TEXT_BASELINE;
             if (value.isEmpty() && !focused) {
                 RenderUtil.drawText(g, font, "Поиск...", textX, textY, ColorUtil.rgba(235, 236, 244, 95), theme);
             } else {
@@ -1237,6 +1244,7 @@ public class AuroraClickGui extends Screen {
         // полоса прокрутки — акцентная капсула (заметная, но не кричащая)
         if (maxScroll > 0) {
             int trackH = bodyH - 55;
+            GfxEngine.rounded(g, bodyX + bodyW - 5, bodyY + 32, 4, trackH, 2f, ColorUtil.rgba(255, 255, 255, 14));
             float ratio = (float) (bodyH - 30) / (maxScroll + bodyH - 30);
             int thumbH = Math.max(18, (int) (trackH * ratio));
             int thumbY = bodyY + 32 + (int) ((trackH - thumbH) * (scrollPos / (float) maxScroll));
@@ -1257,7 +1265,7 @@ public class AuroraClickGui extends Screen {
         // на ней не читалась вовсе (проверено пиксельным замером смоук-теста)
         GfxEngine.roundedGradient(g, bodyX + 2, fadeBottom - fadeH, bodyW - 4, fadeH, 0,
                 ColorUtil.alpha(theme.panelColor(), 0),
-                ColorUtil.alpha(0x11121B, 235));
+                ColorUtil.alpha(ColorUtil.rgb(15, 16, 22), 235));
     }
 
     private void drawBodyTexts(GuiGraphics g) {
@@ -1338,7 +1346,7 @@ public class AuroraClickGui extends Screen {
                 set.accept(!get.get());
                 playClick();
             }));
-        }, () -> RenderUtil.drawText(g, font, lbl, x, y + 5, theme.textSecondary(), theme));
+        }, () -> RenderUtil.drawText(g, font, lbl, x, RenderUtil.centerBaselineY(y + 9), theme.textSecondary(), theme));
     }
 
     /** Строка-слайдер. */
@@ -1415,11 +1423,12 @@ public class AuroraClickGui extends Screen {
         }, () -> {
             int valW = RenderUtil.width(font, ms.display(), theme) + 30;
             String lbl = RenderUtil.ellipsize(font, label, w - valW - 8, theme);
-            RenderUtil.drawText(g, font, lbl, x, y + 4, theme.textSecondary(), theme);
+            float rowBaseline = RenderUtil.centerBaselineY(y + 8);
+            RenderUtil.drawText(g, font, lbl, x, rowBaseline, theme.textSecondary(), theme);
             int vx = x + w - valW;
-            RenderUtil.drawText(g, font, "<", vx + 5, y + 4, theme.textSecondary(), theme);
-            RenderUtil.drawText(g, font, ms.display(), vx + 15, y + 4, theme.textPrimary(), theme);
-            RenderUtil.drawText(g, font, ">", vx + valW - 10, y + 4, theme.textSecondary(), theme);
+            RenderUtil.drawText(g, font, "<", vx + 5, rowBaseline, theme.textSecondary(), theme);
+            RenderUtil.drawText(g, font, ms.display(), vx + 15, rowBaseline, theme.textPrimary(), theme);
+            RenderUtil.drawText(g, font, ">", vx + valW - 10, rowBaseline, theme.textSecondary(), theme);
         });
     }
 
@@ -1442,8 +1451,9 @@ public class AuroraClickGui extends Screen {
             int bw = Math.max(42, RenderUtil.width(font, keyText, theme) + 16);
             int bx = x + w - bw;
             String lbl = RenderUtil.ellipsize(font, label, w - bw - 8, theme);
-            RenderUtil.drawText(g, font, lbl, x, y + 4, theme.textSecondary(), theme);
-            RenderUtil.drawText(g, font, keyText, bx + bw / 2f - RenderUtil.width(font, keyText, theme) / 2f, y + 4,
+            float rowBaseline = RenderUtil.centerBaselineY(y + 8);
+            RenderUtil.drawText(g, font, lbl, x, rowBaseline, theme.textSecondary(), theme);
+            RenderUtil.drawText(g, font, keyText, bx + bw / 2f - RenderUtil.width(font, keyText, theme) / 2f, rowBaseline,
                     isListening ? ColorUtil.rgb(255, 255, 255) : theme.textPrimary(), theme);
         });
     }
@@ -1600,8 +1610,9 @@ public class AuroraClickGui extends Screen {
             String keyText = isListening ? "..." : keyName(theme.menuKey);
             int bw = Math.max(42, RenderUtil.width(font, keyText, theme) + 16);
             int bx = x + w - bw;
-            RenderUtil.drawText(g, font, label, x, y + 4, theme.textSecondary(), theme);
-            RenderUtil.drawText(g, font, keyText, bx + bw / 2f - RenderUtil.width(font, keyText, theme) / 2f, y + 4,
+            float rowBaseline = RenderUtil.centerBaselineY(y + 8);
+            RenderUtil.drawText(g, font, label, x, rowBaseline, theme.textSecondary(), theme);
+            RenderUtil.drawText(g, font, keyText, bx + bw / 2f - RenderUtil.width(font, keyText, theme) / 2f, rowBaseline,
                     isListening ? ColorUtil.rgb(255, 255, 255) : theme.textPrimary(), theme);
         });
     }
@@ -1620,11 +1631,11 @@ public class AuroraClickGui extends Screen {
             hits.add(new Hit(x + w - 132, y, 132, 17, 0, this::beginNickEdit));
             hits.add(new Hit(x, y, w - 136, 17, 0, this::beginNickEdit));
         }, () -> {
-            RenderUtil.drawText(g, font, "Никнейм", x, y + 4, theme.textSecondary(), theme);
+            RenderUtil.drawText(g, font, "Никнейм", x, RenderUtil.centerBaselineY(y + 7.5f), theme.textSecondary(), theme);
             if (nickEditing && nickField != null) {
                 String value = nickField.getValue();
                 RenderUtil.drawText(g, font, RenderUtil.ellipsize(font, value, 116, theme),
-                        x + w - 126, y + 4, theme.textPrimary(), theme);
+                        x + w - 126, RenderUtil.centerBaselineY(y + 7.5f), theme.textPrimary(), theme);
                 if (FrameClock.now() % 1000 < 500) {
                     int cursor = Math.max(0, Math.min(value.length(), nickField.getCursorPosition()));
                     String before = value.substring(0, cursor);
@@ -1634,7 +1645,7 @@ public class AuroraClickGui extends Screen {
             } else {
                 String nick = dev.aurora.client.profile.ProfileManager.currentName();
                 RenderUtil.drawText(g, font, RenderUtil.ellipsize(font, nick, 120, theme),
-                        x + w - 126, y + 4, theme.textPrimary(), theme);
+                        x + w - 126, RenderUtil.centerBaselineY(y + 7.5f), theme.textPrimary(), theme);
             }
         });
     }
@@ -1716,10 +1727,11 @@ public class AuroraClickGui extends Screen {
         g.pose().translate(-(x + w / 2f), -y);
         int fade = Math.round(ot * 255);
 
-        GfxEngine.dropShadow(g, x - 2, y - 2, w + 4, h + 6, 8, 2f, 9f,
-                ColorUtil.alpha(0x05060A, (int) (110 * ot)));
-        GfxEngine.rounded(g, x, y, w, h, 8, ColorUtil.alpha(ColorUtil.rgba(12, 13, 20, 240), fade));
-        GfxEngine.outline(g, x, y, w, h, 8, ColorUtil.alpha(ColorUtil.rgba(255, 255, 255, 36), fade), 1f);
+        GfxEngine.dropShadow(g, x - 2, y - 2, w + 4, h + 6, 8, 2.5f, 10f,
+                ColorUtil.alpha(0x05060A, (int) (150 * ot)));
+        // плотная подложка модалки: пипетка читается поверх любых карточек
+        GfxEngine.rounded(g, x, y, w, h, 8, ColorUtil.alpha(theme.modalColor(), fade));
+        GfxEngine.outline(g, x, y, w, h, 8, ColorUtil.alpha(ColorUtil.rgba(255, 255, 255, 40), fade), 1f);
 
         float[] hsb = ColorUtil.hsb(current);
         int fx = x + 8;
@@ -1731,6 +1743,8 @@ public class AuroraClickGui extends Screen {
         int rows = 8;
         float cw = fw / (float) cols;
         float chh = fh / (float) rows;
+        // обрезка nvgScissor: ячейки SV-поля не вылезают за его границы
+        RenderUtil.pushScissor(g, fx, fy, fx + fw, fy + fh);
         for (int r = 0; r < rows; r++) {
             float v = 1.0f - (float) r / (rows - 1);
             for (int c = 0; c < cols; c++) {
@@ -1739,6 +1753,7 @@ public class AuroraClickGui extends Screen {
                 GfxEngine.rounded(g, fx + c * cw, fy + r * chh, cw + 0.6f, chh + 0.6f, 0, col);
             }
         }
+        RenderUtil.popScissor(g);
         GfxEngine.outline(g, fx, fy, fw, fh, 3, ColorUtil.rgba(255, 255, 255, 80), 1f);
         // курсор
         float ccx = fx + hsb[1] * (fw - 4);
@@ -1750,10 +1765,12 @@ public class AuroraClickGui extends Screen {
         int hueY = fy + fh + 6;
         int hueSegs = 12;
         float segW = fw / (float) hueSegs;
+        RenderUtil.pushScissor(g, fx, hueY, fx + fw, hueY + 8);
         for (int i = 0; i < hueSegs; i++) {
             int c1 = ColorUtil.fromHsb((float) i / hueSegs, 1.0f, 1.0f);
             GfxEngine.rounded(g, fx + i * segW, hueY, segW + 0.6f, 8, 0, c1);
         }
+        RenderUtil.popScissor(g);
         GfxEngine.outline(g, fx, hueY, fw, 8, 3, ColorUtil.rgba(0, 0, 0, 110), 1f);
         float hx = fx + hsb[0] * (fw - 4);
         GfxEngine.rounded(g, hx, hueY - 2, 4, 12, 2, ColorUtil.rgb(255, 255, 255));
@@ -1812,18 +1829,18 @@ public class AuroraClickGui extends Screen {
         // подсказка начинается от тела, а не от левого края окна: раньше
         // текст лежал поверх стекла сайдбара и выглядел «обрезанным» им
         RenderUtil.drawText(g, font, "ЛКМ — вкл/выкл · ПКМ — настройки · Колесо — прокрутка",
-                bodyX + 2, footY + 5, theme.textSecondary(), theme);
+                bodyX + 2, RenderUtil.centerBaselineY(footY + 9.5f), theme.textSecondary(), theme);
         int btnX = winX + WIN_W - 14;
         String save = "Сохранить";
         int saveW = RenderUtil.width(font, save, theme) + 22;
         float shv = footerHoverAnims[0].get();
-        RenderUtil.drawText(g, font, save, btnX - saveW + 11, footY + 5,
+        RenderUtil.drawText(g, font, save, btnX - saveW + 11, RenderUtil.centerBaselineY(footY + 9.5f),
                 ColorUtil.lerp(ColorUtil.rgb(255, 255, 255), ColorUtil.rgb(255, 255, 255), shv), theme);
         String reset = "Сброс";
         int resetW = RenderUtil.width(font, reset, theme) + 22;
         int resetX = btnX - saveW - 8 - resetW;
         float rhv = footerHoverAnims[1].get();
-        RenderUtil.drawText(g, font, reset, resetX + 11, footY + 5,
+        RenderUtil.drawText(g, font, reset, resetX + 11, RenderUtil.centerBaselineY(footY + 9.5f),
                 ColorUtil.lerp(theme.textPrimary(), ColorUtil.rgb(255, 255, 255), rhv), theme);
     }
 
@@ -1840,19 +1857,19 @@ public class AuroraClickGui extends Screen {
             // главная кнопка — градиент акцента, при наведении светится сильнее
             int top = ColorUtil.lerp(theme.accent(0.1f), theme.accent(0.35f), hv);
             int bottom = ColorUtil.lerp(theme.accent(0.95f), theme.accent(0.75f), hv);
-            GfxEngine.roundedGradient(g, bx, y, tw, 19, 9.5f,
+            GfxEngine.roundedGradient(g, bx, y, tw, 19, 8f,
                     ColorUtil.alpha(top, 235), ColorUtil.alpha(bottom, 235));
             if (hv > 0.02f) {
-                GfxEngine.glow(g, bx, y, tw, 19, 9.5f, 6f,
+                GfxEngine.glow(g, bx, y, tw, 19, 8f, 6f,
                         ColorUtil.alpha(theme.accentNow(), (int) (56 * hv)));
             }
         } else {
             if (hv > 0.02f) {
                 // мягкое свечение второстепенной кнопки при наведении
-                GfxEngine.dropShadow(g, bx - 1, y - 1, tw + 2, 21, 10, 1f, 7f,
+                GfxEngine.dropShadow(g, bx - 1, y - 1, tw + 2, 21, 8, 1f, 7f,
                         ColorUtil.alpha(theme.accentNow(), (int) (40 * hv)));
             }
-            GfxEngine.rounded(g, bx, y, tw, 19, 9.5f, ColorUtil.lerp(
+            GfxEngine.rounded(g, bx, y, tw, 19, 8f, ColorUtil.lerp(
                     ColorUtil.rgba(255, 255, 255, 16), ColorUtil.alpha(theme.accentNow(), 85), hv));
         }
         hits.add(new Hit(bx, y, tw, 19, 0, action));
